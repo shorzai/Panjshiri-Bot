@@ -1,4 +1,5 @@
 const SEARCH_API = "https://pro-apis.zone.id/api/search/yts";
+const DOWNLOAD_API = "https://api-abztech.apps.mistral.run/download/ytmp3";
 const SEARCH_KEY = "freekey";
 const MAX_SIZE = 25 * 1024 * 1024;
 
@@ -14,13 +15,13 @@ async function searchYoutube(query) {
   });
 
   if (!response.ok) {
-    throw new Error(`جست‌وجوی آهنگ ناموفق بود: HTTP ${response.status}`);
+    throw new Error(`جست‌وجوی یوتیوب ناموفق بود: HTTP ${response.status}`);
   }
 
   const data = await response.json();
 
   if (data?.success === false) {
-    throw new Error(data.message || "جست‌وجوی آهنگ ناموفق بود.");
+    throw new Error(data.message || "جست‌وجو ناموفق بود.");
   }
 
   const results =
@@ -31,7 +32,7 @@ async function searchYoutube(query) {
     (Array.isArray(data?.data) ? data.data : []);
 
   if (!Array.isArray(results) || !results.length) {
-    throw new Error("نتیجه‌ای پیدا نشد.");
+    throw new Error("هیچ آهنگی پیدا نشد.");
   }
 
   const item = results[0];
@@ -43,7 +44,9 @@ async function searchYoutube(query) {
     item.link ||
     item.video;
 
-  if (!videoUrl) throw new Error("لینک ویدیو پیدا نشد.");
+  if (!videoUrl) {
+    throw new Error("لینک ویدیوی یوتیوب پیدا نشد.");
+  }
 
   return {
     url: videoUrl,
@@ -51,23 +54,13 @@ async function searchYoutube(query) {
   };
 }
 
-async function downloadWithTunelio(videoUrl) {
-  const apiKey = process.env.TUNELIO_API_KEY;
-
-  if (!apiKey) {
-    throw new Error("TUNELIO_API_KEY در تنظیمات Render ثبت نشده است.");
-  }
-
-  const apiUrl = new URL("https://tunelio.dev/create");
+async function downloadWithABZTECH(videoUrl) {
+  const apiUrl = new URL(DOWNLOAD_API);
   apiUrl.searchParams.set("url", videoUrl);
-  apiUrl.searchParams.set("quality", "mp3");
 
   const response = await fetch(apiUrl, {
     method: "GET",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      Accept: "application/json"
-    },
+    headers: { Accept: "application/json" },
     signal: AbortSignal.timeout(120000)
   });
 
@@ -77,29 +70,28 @@ async function downloadWithTunelio(videoUrl) {
   try {
     data = JSON.parse(raw);
   } catch {
-    throw new Error(`پاسخ سرویس دانلود معتبر نیست: HTTP ${response.status}`);
+    throw new Error(`پاسخ API معتبر نیست: HTTP ${response.status}`);
   }
 
-  if (!response.ok || !data.url || (data.status && data.status !== "ok")) {
+  if (!response.ok || data.status !== true) {
     throw new Error(
-      data.message ||
-      data.error ||
-      data.status ||
-      `خطای سرویس دانلود: HTTP ${response.status}`
+      data.message || data.error || `خطای ABZTECH: HTTP ${response.status}`
     );
   }
 
-  if (data.file_size && data.file_size > MAX_SIZE) {
-    throw new Error("حجم آهنگ بیشتر از ۲۵ مگابایت است.");
+  const downloadUrl =
+    data.downloadUrl ||
+    data.download?.downloadUrl ||
+    data.url;
+
+  if (!downloadUrl) {
+    throw new Error("لینک دانلود MP3 در پاسخ API وجود ندارد.");
   }
 
-  const fileUrl = new URL(data.url);
+  const fileUrl = new URL(downloadUrl);
 
-  if (
-    fileUrl.protocol !== "https:" ||
-    fileUrl.hostname !== "tunelio.dev"
-  ) {
-    throw new Error("آدرس دانلود برگشتی معتبر نیست.");
+  if (fileUrl.protocol !== "https:") {
+    throw new Error("لینک دانلود معتبر نیست.");
   }
 
   const fileResponse = await fetch(fileUrl, {
@@ -107,10 +99,12 @@ async function downloadWithTunelio(videoUrl) {
   });
 
   if (!fileResponse.ok || !fileResponse.body) {
-    throw new Error(`دریافت فایل آهنگ ناموفق بود: HTTP ${fileResponse.status}`);
+    throw new Error(`دانلود فایل ناموفق بود: HTTP ${fileResponse.status}`);
   }
 
-  const contentLength = Number(fileResponse.headers.get("content-length") || 0);
+  const contentLength = Number(
+    fileResponse.headers.get("content-length") || 0
+  );
 
   if (contentLength > MAX_SIZE) {
     throw new Error("حجم آهنگ بیشتر از ۲۵ مگابایت است.");
@@ -140,16 +134,18 @@ async function downloadWithTunelio(videoUrl) {
   }
 
   if (!totalSize) {
-    throw new Error("فایل آهنگ خالی دریافت شد.");
+    throw new Error("فایل MP3 خالی دریافت شد.");
   }
 
   return {
     audio: Buffer.concat(chunks, totalSize),
-    filename: data.filename || "audio.mp3"
+    title: data.title || data.download?.title || "YouTube Audio",
+    thumbnail: data.thumbnail || data.download?.thumbnail,
+    duration: data.duration || data.download?.duration || "نامشخص"
   };
 }
 
-export default async function play(sock, from, body, m, args) {
+export default async function play(sock, from, body, m, args = []) {
   try {
     const query = Array.isArray(args)
       ? args.join(" ").trim()
@@ -158,14 +154,16 @@ export default async function play(sock, from, body, m, args) {
     if (!query) {
       return await sock.sendMessage(
         from,
-        { text: "🎵 نام آهنگ یا خواننده را بنویس.\nمثال: !play Ahmad Zahir" },
+        {
+          text: "🎵 نام آهنگ یا خواننده را بنویس.\nمثال: !play Ahmad Zahir"
+        },
         { quoted: m }
       );
     }
 
     await sock.sendMessage(
       from,
-      { text: "🔎 در حال جست‌وجوی آهنگ..." },
+      { text: "🔎 در حال جست‌وجوی آهنگ در یوتیوب..." },
       { quoted: m }
     );
 
@@ -173,15 +171,36 @@ export default async function play(sock, from, body, m, args) {
 
     await sock.sendMessage(
       from,
-      { text: "⬇️ آهنگ پیدا شد؛ در حال دانلود با سرویس جدید..." },
+      {
+        text:
+          `🎶 آهنگ پیدا شد!\n\n` +
+          `📌 ${video.title}\n\n` +
+          `⚡ در حال دریافت MP3 با ABZTECH...`
+      },
       { quoted: m }
     );
 
-    const result = await downloadWithTunelio(video.url);
+    const result = await downloadWithABZTECH(video.url);
 
-    const safeTitle = video.title
+    const safeTitle = result.title
       .replace(/[\\/:*?"<>|]/g, "")
-      .slice(0, 80) || "audio";
+      .slice(0, 90) || "audio";
+
+    if (result.thumbnail) {
+      await sock.sendMessage(
+        from,
+        {
+          image: { url: result.thumbnail },
+          caption:
+            `🎵 *${result.title}*\n` +
+            `⏱️ مدت: ${result.duration}\n` +
+            `📥 کیفیت: MP3`
+        },
+        { quoted: m }
+      ).catch(error => {
+        console.log("[PLAY] Thumbnail skipped:", error.message);
+      });
+    }
 
     await sock.sendMessage(
       from,
@@ -194,7 +213,7 @@ export default async function play(sock, from, body, m, args) {
       { quoted: m }
     );
 
-    console.log("[PLAY] Tunelio download successful:", safeTitle);
+    console.log("[PLAY] ABZTECH download successful:", safeTitle);
 
   } catch (error) {
     console.error("[PLAY ERROR]:", error);
@@ -202,7 +221,9 @@ export default async function play(sock, from, body, m, args) {
     await sock.sendMessage(
       from,
       {
-        text: `❌ دانلود آهنگ انجام نشد.\n\n${String(error.message || error).slice(-1500)}`
+        text:
+          `❌ دانلود آهنگ ناموفق شد:\n\n` +
+          `${String(error.message || error).slice(0, 1200)}`
       },
       { quoted: m }
     ).catch(() => {});
