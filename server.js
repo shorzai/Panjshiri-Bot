@@ -77,24 +77,34 @@ function log(...args) {
 // ======================================
 function autoViewStatus(sock) {
     sock.ev.on("messages.upsert", async (chatUpdate) => {
-        try {
-            const m = chatUpdate.messages[0];
-            if (!m?.key || !m?.message) return;
+        const messages = chatUpdate?.messages || [];
 
-            if (m.key.remoteJid === "status@broadcast") {
-                if (m.key.participant === sock.user.id) return;
+        for (const m of messages) {
+            try {
+                if (!m?.key || !m?.message) continue;
+                if (m.key.remoteJid !== "status@broadcast") continue;
+
+                const participant = m.key.participant;
+                const ownJid = sock.user?.id?.split(":")[0];
+                const senderJid = participant?.split(":")[0];
+
+                if (senderJid && ownJid && senderJid === ownJid) continue;
 
                 await sock.readMessages([m.key]);
 
-                await sock.sendMessage("status@broadcast", {
-                    react: { text: "❤️", key: m.key }
-                }, {
-                    statusJidList: [m.key.participant]
-                });
+                if (participant) {
+                    await sock.sendMessage("status@broadcast", {
+                        react: { text: "❤️", key: m.key }
+                    }, {
+                        statusJidList: [participant]
+                    });
+                }
 
-                log(`👁️ Viewed status from: ${m.key.participant.split('@')[0]}`);
+                log(`👁️ Viewed status from: ${participant || "unknown"}`);
+            } catch (e) {
+                console.error("❌ STATUS VIEWER ERROR:", e);
             }
-        } catch (e) {}
+        }
     });
 }
 
