@@ -1,11 +1,10 @@
-import { download } from "untube";
+import ytdl from "@distube/ytdl-core";
 import fs from "fs";
-import path from "path";
 
-export default async function ytdl(sock, from, body, m, args) {
+export default async function ytdlCmd(sock, from, body, m, args) {
     try {
         const url = args[0];
-        const format = args[1]?.toLowerCase() || "mp3"; // Default to MP3
+        const format = args[1]?.toLowerCase() || "mp3";
 
         if (!url || (!url.includes("youtube.com") && !url.includes("youtu.be"))) {
             return await sock.sendMessage(from, { 
@@ -13,53 +12,36 @@ export default async function ytdl(sock, from, body, m, args) {
             }, { quoted: m });
         }
 
-        await sock.sendMessage(from, { text: `⏳ Downloading as ${format.toUpperCase()}... This may take a moment.` }, { quoted: m });
+        await sock.sendMessage(from, { text: `⏳ Downloading as ${format.toUpperCase()}...` }, { quoted: m });
 
-        // Define temporary output path
-        const tempFileName = `./temp_${Date.now()}.${format}`;
-        
-        try {
-            // Use the untube package to download
-            await download(url, tempFileName, {
-                format: format === "mp3" ? "audioonly" : "video",
-                quality: "highestaudio" // or highestvideo
-            });
+        const info = await ytdl.getInfo(url);
+        const title = info.videoDetails.title.replace(/[\\/:*?"<>|]/g, "").substring(0, 50);
+        const tempFile = `./temp_${Date.now()}.${format}`;
 
-            if (!fs.existsSync(tempFileName)) {
-                throw new Error("Download failed - file not created.");
-            }
+        const audioStream = ytdl(url, {
+            filter: format === "mp3" ? "audioonly" : "audioandvideo",
+            quality: "highestaudio"
+        });
 
-            const fileBuffer = fs.readFileSync(tempFileName);
-            const mimetype = format === "mp3" ? "audio/mpeg" : "video/mp4";
+        const writeStream = fs.createWriteStream(tempFile);
+        audioStream.pipe(writeStream);
 
-            // Send the file
-            if (format === "mp3") {
-                await sock.sendMessage(from, {
-                    audio: fileBuffer,
-                    mimetype: mimetype,
-                    fileName: `audio_${Date.now()}.mp3`,
-                    ptt: false
-                }, { quoted: m });
-            } else {
-                await sock.sendMessage(from, {
-                    video: fileBuffer,
-                    mimetype: mimetype,
-                    fileName: `video_${Date.now()}.mp4`,
-                    caption: `✅ Video Downloaded\n👑 RAEES SULTAN BOT`
-                }, { quoted: m });
-            }
+        await new Promise((resolve, reject) => {
+            writeStream.on("finish", resolve);
+            writeStream.on("error", reject);
+        });
 
-            // Clean up
-            fs.unlinkSync(tempFileName);
+        const buffer = fs.readFileSync(tempFile);
+        fs.unlinkSync(tempFile);
 
-        } catch (downloadError) {
-            console.error("DOWNLOAD ERROR:", downloadError.message);
-            if (fs.existsSync(tempFileName)) fs.unlinkSync(tempFileName); // Clean up on fail
-            await sock.sendMessage(from, { text: `❌ Download failed: ${downloadError.message}` }, { quoted: m });
+        if (format === "mp3") {
+            await sock.sendMessage(from, { audio: buffer, mimetype: "audio/mpeg", fileName: `${title}.mp3`, ptt: false }, { quoted: m });
+        } else {
+            await sock.sendMessage(from, { video: buffer, mimetype: "video/mp4", fileName: `${title}.mp4`, caption: `✅ ${title}` }, { quoted: m });
         }
 
     } catch (error) {
-        console.error("YTDL COMMAND ERROR:", error);
-        await sock.sendMessage(from, { text: "❌ An unexpected error occurred." }, { quoted: m });
+        console.error("YTDL ERROR:", error.message);
+        await sock.sendMessage(from, { text: `❌ Download failed: ${error.message}` }, { quoted: m });
     }
 }

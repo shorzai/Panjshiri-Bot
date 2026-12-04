@@ -1,90 +1,38 @@
 import axios from "axios";
 
-// ========================================
-// WEATHER — ZONE.ID API
-// ========================================
-
-const API_KEY = "freekey";
-const API_URL = "https://pro-apis.zone.id/api/tools/weather"\;
-
 export default async function weather(sock, from, body, m, args) {
     try {
         const city = args?.join(" ").trim();
-
-        // 1) Help
-        if (!city || city === "help") {
-            return await sock.sendMessage(from, {
-                text:
-                    "🌤️ *WEATHER*\n\n" +
-                    "برای دیدن وضعیت آب‌وهوا:\n" +
-                    "➜ .weather نام شهر\n\n" +
-                    "مثال:\n" +
-                    "➜ .weather Kabul\n" +
-                    "➜ .weather Herat"
-            }, { quoted: m });
+        if (!city) {
+            return await sock.sendMessage(from, { text: "🌤️ *Weather*\n\nExample:\n!weather Kabul" }, { quoted: m });
         }
 
-        // 2) Request
-        const response = await axios.get(API_URL, {
-            params: {
-                key: API_KEY,
-                city: city
-            },
-            timeout: 30000,
-            validateStatus: status => status >= 200 && status < 500
-        });
+        await sock.sendMessage(from, { text: `🌤️ Fetching weather for ${city}...` }, { quoted: m });
 
-        const result = response.data;
+        const res = await axios.get(`https://wttr.in/${encodeURIComponent(city)}?format=j1`, { timeout: 15000 });
+        const data = res.data;
 
-        // 3) API error
-        if (!result?.success || !result?.data) {
-            return await sock.sendMessage(from, {
-                text: `❌ اطلاعات آب‌وهوا برای «${city}» پیدا نشد.\n\n` +
-                      (result?.message || "لطفاً نام شهر را به انگلیسی وارد کنید.")
-            }, { quoted: m });
+        if (!data || !data.current_condition) {
+            throw new Error("City not found.");
         }
 
-        const w = result.data;
+        const current = data.current_condition[0];
+        const temp = current.temp_C;
+        const feels = current.FeelsLikeC;
+        const desc = current.weatherDesc[0].value;
+        const humidity = current.humidity;
+        const wind = current.windspeedKmph;
 
-        // 4) Safe value helper
-        const val = (v, fallback = "نامشخص") =>
-            v === undefined || v === null || v === "" ? fallback : v;
+        const text = `🌍 *Weather for ${city}*\n\n` +
+                     `🌡️ Temperature: ${temp}°C (Feels like ${feels}°C)\n` +
+                     `☁️ Condition: ${desc}\n` +
+                     `💧 Humidity: ${humidity}%\n` +
+                     `💨 Wind: ${wind} km/h\n\n` +
+                     `👑 RAEES SULTAN BOT`;
 
-        // 5) Forecast block
-        let forecastText = "";
-        if (Array.isArray(w.forecast) && w.forecast.length > 0) {
-            forecastText = "\n📅 *پیش‌بینی:*\n";
-            for (const f of w.forecast) {
-                forecastText +=
-                    `• ${val(f.day)}: ${val(f.condition)} | ` +
-                    `🔺${val(f.high)} 🔻${val(f.low)}\n`;
-            }
-        }
-
-        // 6) Final text
-        const text =
-            `🌍 *${val(w.city)}, ${val(w.country)}*\n\n` +
-            `🌡️ دما: ${val(w.temperature?.celsius)} (${val(w.temperature?.fahrenheit)})\n` +
-            `☁️ وضعیت: ${val(w.condition)}\n` +
-            `💧 رطوبت: ${val(w.humidity)}\n` +
-            `💨 سرعت باد: ${val(w.windSpeed)}\n` +
-            `☀️ شاخص UV: ${val(w.uvIndex)}\n` +
-            `🏭 کیفیت هوا: ${val(w.airQuality)}\n` +
-            forecastText +
-            `\n👑 *RAEES SULTAN BOT*`;
-
-        return await sock.sendMessage(from, { text }, { quoted: m });
+        await sock.sendMessage(from, { text }, { quoted: m });
 
     } catch (error) {
-        console.error("WEATHER COMMAND ERROR:", error.response?.data || error.message);
-
-        const apiError =
-            error.response?.data?.message ||
-            error.response?.data?.error ||
-            error.message;
-
-        return await sock.sendMessage(from, {
-            text: `❌ خطا در دریافت آب‌وهوا:\n\n${apiError}`
-        }, { quoted: m });
+        await sock.sendMessage(from, { text: "❌ City not found or weather service is down." }, { quoted: m });
     }
 }
