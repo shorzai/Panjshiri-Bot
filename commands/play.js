@@ -1,45 +1,62 @@
-import { Ytdl, Quality } from "@distube/ytdl-core";
 import ffmpegPath from "ffmpeg-static";
 import { spawn } from "node:child_process";
+import {
+    access,
+    chmod,
+    mkdtemp,
+    readFile,
+    readdir,
+    rm,
+    stat
+} from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 
 const API_KEY = "freekey";
 const SEARCH_API = "https://pro-apis.zone.id/api/search/yts";
 
 const MAX_SIZE = 25 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT = 180000;
+const YTDLP_PATH = join(tmpdir(), "raees-sultan-yt-dlp");
 
-const yt = new Ytdl({
-    lang: "en",
-    timeoutMs: 30000
-});
+async function ensureYtDlp() {
+    try {
+        const info = await stat(YTDLP_PATH);
+        if (info.size > 1000000) return YTDLP_PATH;
+    } catch {}
 
-// استخراج جزئیات خطا برای لاگ Render
-function getErrorDetails(error) {
-    const cause = error?.cause;
+    console.log("PLAY: Downloading yt-dlp binary...");
 
-    return {
-        name: error?.name,
-        message: error?.message,
-        code: error?.code,
-        step: error?.step,
-        cause: cause
-            ? {
-                name: cause.name,
-                message: cause.message,
-                code: cause.code
-            }
-            : null,
-        attempts: Array.isArray(error?.attempts)
-            ? error.attempts.map(item => ({
-                client: item.client,
-                code: item.code,
-                step: item.step,
-                message: item.message,
-                cause: item.cause?.message || item.cause
-            }))
-            : undefined,
-        stack: error?.stack
-    };
+    const response = await fetch(
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux",
+        { signal: AbortSignal.timeout(180000) }
+    );
+
+    if (!response.ok || !response.body) {
+        throw new Error(
+            `دریافت دانلودر ناموفق بود: HTTP ${response.status}`
+        );
+    }
+
+    await pipeline(
+        Readable.fromWeb(response.body),
+        createWriteStream(YTDLP_PATH)
+    );
+
+    await chmod(YTDLP_PATH, 0o755);
+
+    const info = await stat(YTDLP_PATH);
+
+    if (info.size < 1000000) {
+        throw new Error("فایل دانلودر معتبر نیست.");
+    }
+
+    console.log("PLAY: yt-dlp installed:", info.size);
+
+    return YTDLP_PATH;
 }
 
 async function fetchJSON(url, timeout = 60000) {
@@ -108,140 +125,170 @@ function getVideoUrl(song) {
     );
 }
 
-async function downloadMP3(videoUrl) {
+function runYtDlp(binary, args) {
+    return new Promise((resolve, reject) => {
+        const child = spawn(binary, args, {
+            stdio: ["ignore", "pipe", "pipe"]
+        });
+
+        let stdout = "";
+        let stderr = "";
+        let settled = false;
+        let timedOut = false;
+
+        const timer = setTimeout(() => {
+            timedOut = true;
+            child.kill("SIGKILL");
+        }, DOWNLOAD_TIMEOUT);
+
+        function finish(error, result) {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+
+            if (error) reject(error);
+            else resolve(result);
+        }
+
+        child.stdout.on("data", chunk => {
+            stdout += chunk.toString();
+        });
+
+        child.stderr.on("data", chunk => {
+            stderr += chunk.toString();
+
+            if (stderr.length > 10000) {
+                stderr = stderr.slice(-10000);
+            }
+        });
+
+        child.on("error", error => {
+            finish(error);
+        });
+
+        child.on("close", code => {
+            if (timedOut) {
+                finish(new Error("زمان دانلود تمام شد."));
+                return;
+            }
+
+            if (code !== 0) {
+                console.error("YTDLP STDERR:", stderr);
+
+                finish(
+                    new Error(
+                        "دانلود از یوتیوب ناموفق بود: " +
+                        (stderr.slice(-2500) ||
+                            `Exit code ${code}`)
+                    )
+                );
+                return;
+            }
+
+            finish(null, { stdout, stderr });
+        });
+    });
+}
+
+async function downloadMP3(videoUrl, fallbackTitle) {
     if (!ffmpegPath) {
         throw new Error("FFmpeg در سیستم پیدا نشد.");
     }
 
-    console.log("PLAY: Getting YouTube video information");
+    const binary = await ensureYtDlp();
+    const folder = await mkdtemp(
+        join(tmpdir(), "raees-play-")
+    );
 
-    const info = await yt.getInfo(videoUrl);
+    try {
+        console.log("PLAY: Starting yt-dlp:", videoUrl);
 
-    const title =
-        info.videoDetails?.title ||
-        "RAEES SULTAN MUSIC";
+        const outputTemplate = join(
+            folder,
+            "audio.%(ext)s"
+        );
 
-    console.log("PLAY: Video information received:", title);
+        const args = [
+            "--no-playlist",
+            "--no-progress",
+            "--no-warnings",
+            "--socket-timeout", "30",
+            "--retries", "3",
+            "--fragment-retries", "3",
+            "--js-runtimes", "node",
+            "--ffmpeg-location", ffmpegPath,
+            "-f", "bestaudio/best",
+            "-x",
+            "--audio-format", "mp3",
+            "--audio-quality", "128K",
+            "-o", outputTemplate,
+            "--print", "%(title)s",
+            "--print", "after_move:filepath",
+            videoUrl
+        ];
 
-    const audioStream = yt.download(info, {
-        quality: Quality.HighestAudio,
-        filter: {
-            hasAudio: true,
-            hasVideo: false
-        },
-        onRetry: ({ attempt, client, reason }) => {
-            console.warn(
-                "PLAY DOWNLOAD RETRY:",
-                { attempt, client, reason }
-            );
-        }
-    });
+        const result = await runYtDlp(binary, args);
 
-    const ffmpeg = spawn(ffmpegPath, [
-        "-hide_banner",
-        "-loglevel", "error",
-        "-i", "pipe:0",
-        "-vn",
-        "-codec:a", "libmp3lame",
-        "-b:a", "128k",
-        "-f", "mp3",
-        "pipe:1"
-    ], {
-        stdio: ["pipe", "pipe", "pipe"]
-    });
+        const lines = result.stdout
+            .split(/\r?\n/)
+            .map(line => line.trim())
+            .filter(Boolean);
 
-    return await new Promise((resolve, reject) => {
-        const chunks = [];
-        let totalSize = 0;
-        let stderr = "";
-        let settled = false;
+        let filePath = lines.length
+            ? lines[lines.length - 1]
+            : "";
 
-        const timer = setTimeout(() => {
-            finish(new Error("زمان دانلود تمام شد."));
-        }, DOWNLOAD_TIMEOUT);
+        let title = fallbackTitle || "RAEES SULTAN MUSIC";
 
-        function finish(error, buffer) {
-            if (settled) return;
-            settled = true;
-
-            clearTimeout(timer);
-
-            if (error) {
-                audioStream.destroy();
-                ffmpeg.kill("SIGKILL");
-                reject(error);
-            } else {
-                resolve({ buffer, title });
-            }
+        if (lines.length >= 2) {
+            title = lines[0] || title;
         }
 
-        ffmpeg.stdout.on("data", chunk => {
-            totalSize += chunk.length;
-
-            if (totalSize > MAX_SIZE) {
-                finish(
-                    new Error(
-                        "حجم آهنگ بیشتر از ۲۵ مگابایت است."
-                    )
-                );
-                return;
-            }
-
-            chunks.push(chunk);
-        });
-
-        ffmpeg.stderr.on("data", chunk => {
-            stderr += chunk.toString();
-
-            if (stderr.length > 4000) {
-                stderr = stderr.slice(-4000);
-            }
-        });
-
-        ffmpeg.on("error", error => {
-            finish(
-                new Error(
-                    "اجرای FFmpeg ناموفق بود: " +
-                    error.message
-                )
+        try {
+            await access(filePath);
+        } catch {
+            const files = await readdir(folder);
+            const audioFile = files.find(
+                name => name.toLowerCase().endsWith(".mp3")
             );
-        });
 
-        audioStream.on("error", error => {
-            finish(error);
-        });
-
-        ffmpeg.stdin.on("error", error => {
-            if (!settled && error.code !== "EPIPE") {
-                finish(error);
-            }
-        });
-
-        ffmpeg.on("close", code => {
-            if (settled) return;
-
-            if (code !== 0) {
-                finish(
-                    new Error(
-                        "تبدیل MP3 ناموفق بود: " +
-                        (stderr || `FFmpeg exit code ${code}`)
-                    )
+            if (!audioFile) {
+                throw new Error(
+                    "فایل MP3 پس از دانلود پیدا نشد."
                 );
-                return;
             }
 
-            const buffer = Buffer.concat(chunks);
+            filePath = join(folder, audioFile);
+        }
 
-            if (!buffer.length) {
-                finish(new Error("فایل MP3 خالی است."));
-                return;
-            }
+        const fileInfo = await stat(filePath);
 
-            finish(null, buffer);
-        });
+        if (!fileInfo.size) {
+            throw new Error("فایل MP3 خالی است.");
+        }
 
-        audioStream.pipe(ffmpeg.stdin);
-    });
+        if (fileInfo.size > MAX_SIZE) {
+            throw new Error(
+                "حجم آهنگ بیشتر از ۲۵ مگابایت است."
+            );
+        }
+
+        const buffer = await readFile(filePath);
+
+        console.log(
+            "PLAY: Download complete:",
+            title,
+            buffer.length
+        );
+
+        return { buffer, title };
+
+    } finally {
+        await rm(folder, {
+            recursive: true,
+            force: true
+        }).catch(() => {});
+    }
 }
 
 export default async function play(
@@ -278,7 +325,7 @@ export default async function play(
         let videoUrl = query;
         let song = {};
 
-        // جست‌وجوی فعلی حفظ شده است
+        // جست‌وجوی قبلی بدون تغییر
         if (!isYouTubeLink(query)) {
             const searchURL = new URL(SEARCH_API);
 
@@ -332,9 +379,10 @@ export default async function play(
                 "در حال دانلود از یوتیوب، لطفاً منتظر بمانید..."
         }, { quoted: m });
 
-        console.log("PLAY: Starting download:", videoUrl);
-
-        const result = await downloadMP3(videoUrl);
+        const result = await downloadMP3(
+            videoUrl,
+            songTitle
+        );
 
         const safeName = result.title
             .replace(/[\\/:*?"<>|]/g, "")
@@ -355,8 +403,8 @@ export default async function play(
 
     } catch (error) {
         console.error(
-            "PLAY ERROR DETAILS:",
-            JSON.stringify(getErrorDetails(error), null, 2)
+            "PLAY ERROR:",
+            error?.stack || error
         );
 
         try {
@@ -367,7 +415,7 @@ export default async function play(
             }, { quoted: m });
         } catch (sendError) {
             console.error(
-                "PLAY ERROR MESSAGE:",
+                "PLAY MESSAGE ERROR:",
                 sendError?.message
             );
         }
