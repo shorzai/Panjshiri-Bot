@@ -203,7 +203,7 @@ export default async function play(sock, from, body, m, args) {
     await sock.sendMessage(
       from,
       {
-        text: `❌ دانلود آهنگ انجام نشد.\n\n${error.message.slice(0, 700)}`
+        text: `❌ دانلود آهنگ انجام نشد.\n\n${error.message.slice(-1800)}`
       },
       { quoted: m }
     ).catch(() => {});
