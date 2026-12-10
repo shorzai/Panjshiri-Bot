@@ -1,156 +1,223 @@
-const API_URL = "https://api.rewind.ai/v1/video/generate/";
-const MODEL = "wan22-ti2v-5b";
+const API_URL = "https://api.rewind.ai/v1/videos/generate-async"
+const JOB_URL = "https://api.rewind.ai/v1/jobs/"
+const MODEL = "wan22-ti2v-5b"
+
+const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms))
+
+function findValue(obj, keys) {
+  if (!obj || typeof obj !== "object") return null
+
+  for (const key of keys) {
+    const value = obj[key]
+    if (typeof value === "string" && value.length) return value
+  }
+
+  for (const value of Object.values(obj)) {
+    if (value && typeof value === "object") {
+      const found = findValue(value, keys)
+      if (found) return found
+    }
+  }
+
+  return null
+}
 
 export default async function aivideo(sock, from, body, m, args = []) {
   const react = async (emoji) => {
     try {
       await sock.sendMessage(from, {
         react: { text: emoji, key: m.key }
-      });
+      })
     } catch {}
-  };
+  }
 
   try {
-    const prompt = args.join(" ").trim();
+    const prompt = args.join(" ").trim()
 
     if (!prompt) {
       return sock.sendMessage(from, {
-        text:
-          "🎬 برای ساخت ویدیو، دستور را همراه توضیح بنویس:\n\n" +
-          "!aivideo یک موتر اسپرت در جاده‌های کوهستانی افغانستان"
-      });
+        text: "🎬 توضیح ویدیو را بنویس:\n\n!aivideo یک موتر اسپرت در کوهستان‌های افغانستان"
+      })
     }
 
     if (prompt.length > 1500) {
-      throw new Error("توضیحات ویدیو نباید بیشتر از ۱۵۰۰ حرف باشد.");
+      throw new Error("توضیحات ویدیو بیشتر از ۱۵۰۰ حرف است.")
     }
 
-    const apiKey = process.env.REWIND_API_KEY;
+    const apiKey = process.env.REWIND_API_KEY
 
     if (!apiKey) {
-      throw new Error("کلید REWIND_API_KEY در Render تنظیم نشده است.");
+      throw new Error("کلید REWIND_API_KEY در Render تنظیم نشده است.")
     }
 
-    await react("⏳");
+    await react("⏳")
 
     await sock.sendMessage(from, {
-      text:
-        "🎬 درخواست ساخت ویدیو ارسال شد.\n" +
-        "🤖 مدل: Wan 2.2 TI2V 5B\n" +
-        "⏳ لطفاً منتظر بمان..."
-    }, { quoted: m });
+      text: "🎬 درخواست ساخت ویدیو ارسال شد.\n🤖 مدل: Wan 2.2 TI2V 5B\n⏳ لطفاً منتظر بمان..."
+    }, { quoted: m })
+
+    const headers = {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json"
+    }
 
     const response = await fetch(API_URL, {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json"
-      },
+      headers,
       body: JSON.stringify({
         model: MODEL,
-        prompt
+        prompt,
+        duration: "2s",
+        aspectRatio: "9:16"
       }),
-      signal: AbortSignal.timeout(600000)
-    });
+      signal: AbortSignal.timeout(120000)
+    })
+
+    const initialText = await response.text()
+    let data
+
+    try {
+      data = JSON.parse(initialText)
+    } catch {
+      throw new Error(`پاسخ نامعتبر API: ${initialText.slice(0, 500)}`)
+    }
 
     if (!response.ok) {
-      let message = `API Error ${response.status}`;
-
-      try {
-        const error = await response.json();
-        message =
-          error.error?.message ||
-          error.error ||
-          error.message ||
-          message;
-      } catch {}
-
-      throw new Error(message);
+      throw new Error(
+        data.error?.message ||
+        data.error ||
+        data.message ||
+        `API Error ${response.status}`
+      )
     }
 
-    const contentType = response.headers.get("content-type") || "";
-    let video;
+    let videoUrl = findValue(data, [
+      "video_url",
+      "videoUrl",
+      "output_url",
+      "download_url"
+    ])
 
-    if (contentType.startsWith("video/")) {
-      video = Buffer.from(await response.arrayBuffer());
-    } else {
-      const data = await response.json();
+    let jobId = findValue(data, [
+      "job_id",
+      "jobId",
+      "task_id",
+      "taskId",
+      "id"
+    ])
 
-      const findUrl = (obj) => {
-        if (!obj || typeof obj !== "object") return null;
+    if (!videoUrl && !jobId) {
+      throw new Error(
+        "شناسه ساخت ویدیو در پاسخ API پیدا نشد: " +
+        JSON.stringify(data).slice(0, 600)
+      )
+    }
 
-        for (const key of [
-          "video_url", "videoUrl", "url",
-          "output_url", "output"
-        ]) {
-          const value = obj[key];
+    if (!videoUrl) {
+      let completed = false
 
-          if (typeof value === "string" &&
-              /^https?:\/\//i.test(value)) {
-            return value;
+      for (let i = 0; i < 90; i++) {
+        await wait(5000)
+
+        const statusResponse = await fetch(
+          JOB_URL + encodeURIComponent(jobId),
+          {
+            method: "GET",
+            headers: {
+              Authorization: `Bearer ${apiKey}`
+            },
+            signal: AbortSignal.timeout(30000)
           }
+        )
 
-          if (Array.isArray(value)) {
-            const found = value.find(
-              item => typeof item === "string" &&
-              /^https?:\/\//i.test(item)
-            );
-            if (found) return found;
-          }
+        const statusText = await statusResponse.text()
+        let statusData
+
+        try {
+          statusData = JSON.parse(statusText)
+        } catch {
+          throw new Error("پاسخ وضعیت کار نامعتبر است.")
         }
 
-        for (const value of Object.values(obj)) {
-          if (value && typeof value === "object") {
-            const found = findUrl(value);
-            if (found) return found;
-          }
+        if (!statusResponse.ok) {
+          throw new Error(
+            statusData.error?.message ||
+            statusData.error ||
+            statusData.message ||
+            `خطای بررسی وضعیت: ${statusResponse.status}`
+          )
         }
 
-        return null;
-      };
+        videoUrl = findValue(statusData, [
+          "video_url",
+          "videoUrl",
+          "output_url",
+          "download_url"
+        ])
 
-      const videoUrl = findUrl(data);
+        const status = (
+          findValue(statusData, ["status", "state"]) || ""
+        ).toLowerCase()
+
+        if (videoUrl) {
+          completed = true
+          break
+        }
+
+        if (["failed", "error", "cancelled", "canceled"].includes(status)) {
+          throw new Error(
+            findValue(statusData, ["error", "message"]) ||
+            "ساخت ویدیو توسط سرور ناموفق شد."
+          )
+        }
+
+        if (["completed", "succeeded", "success", "done"].includes(status)) {
+          completed = true
+          break
+        }
+      }
+
+      if (!completed && !videoUrl) {
+        throw new Error("ساخت ویدیو بیشتر از ۷ دقیقه طول کشید. بعداً وضعیت را بررسی کن.")
+      }
 
       if (!videoUrl) {
-        throw new Error(
-          "پاسخ API لینک ویدیو نداشت: " +
-          JSON.stringify(data).slice(0, 700)
-        );
+        throw new Error("کار تکمیل شد اما لینک ویدیو در پاسخ API پیدا نشد.")
       }
-
-      const videoResponse = await fetch(videoUrl, {
-        signal: AbortSignal.timeout(180000)
-      });
-
-      if (!videoResponse.ok) {
-        throw new Error("دریافت فایل ویدیو ناموفق شد.");
-      }
-
-      video = Buffer.from(await videoResponse.arrayBuffer());
     }
 
-    if (!video?.length) {
-      throw new Error("فایل ویدیو خالی است.");
+    const videoResponse = await fetch(videoUrl, {
+      signal: AbortSignal.timeout(180000)
+    })
+
+    if (!videoResponse.ok) {
+      throw new Error("دانلود ویدیوی آماده‌شده ناموفق بود.")
+    }
+
+    const video = Buffer.from(await videoResponse.arrayBuffer())
+
+    if (!video.length) {
+      throw new Error("فایل ویدیو خالی است.")
     }
 
     if (video.length > 64 * 1024 * 1024) {
-      throw new Error("حجم ویدیو بیشتر از 64MB است.");
+      throw new Error("حجم ویدیو بیشتر از 64MB است.")
     }
 
     await sock.sendMessage(from, {
       video,
       mimetype: "video/mp4",
       caption: "🎬 ویدیوی هوش مصنوعی آماده شد!\n✨ RAEES SULTAN BOT"
-    }, { quoted: m });
+    }, { quoted: m })
 
-    await react("✅");
+    await react("✅")
 
   } catch (error) {
-    console.error("AIVIDEO ERROR:", error);
-    await react("❌");
+    console.error("AIVIDEO ERROR:", error)
+    await react("❌")
 
     await sock.sendMessage(from, {
       text: `❌ ساخت ویدیو ناموفق شد:\n${error.message || "خطای ناشناخته"}`
-    });
+    })
   }
 }
