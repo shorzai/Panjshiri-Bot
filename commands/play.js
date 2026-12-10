@@ -31,12 +31,12 @@ const run = (command, args, options = {}) =>
   });
 
 async function getYtDlp() {
-  const binary = path.join(os.tmpdir(), "raees-yt-dlp");
+  const binary = path.join(os.tmpdir(), "raees-yt-dlp-nightly");
 
   if (fs.existsSync(binary)) return binary;
 
   const response = await fetch(
-    "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux"
+    "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download/yt-dlp_linux"
   );
 
   if (!response.ok) {
