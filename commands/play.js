@@ -26,7 +26,10 @@ const run = (command, args, options = {}) =>
     child.on("error", reject);
     child.on("close", code => {
       if (code === 0) resolve(stdout.trim());
-      else reject(new Error(stderr.slice(-2500) || `Process exited: ${code}`));
+      else {
+        console.error("[YTDLP DIAGNOSTICS]:", stderr.slice(-12000));
+        reject(new Error(stderr.slice(-5000) || `Process exited: ${code}`));
+      }
     });
   });
 
@@ -139,9 +142,12 @@ export default async function play(sock, from, body, m, args) {
       { quoted: m }
     );
 
+    const ytVersion = await run(binary, ["--version"], { timeout: 15000 });
+    console.log("[PLAY] yt-dlp version:", ytVersion);
+
     const output = await run(binary, [
       "--no-playlist",
-      "--no-warnings",
+      "--verbose",
       "--js-runtimes", "node",
       "--remote-components", "ejs:github",
       "--cookies", cookiesFile,
