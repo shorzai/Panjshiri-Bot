@@ -52,18 +52,24 @@ async function getYtDlp() {
 async function searchYoutube(query) {
   const url = new URL(SEARCH_API);
   url.searchParams.set("q", query);
-  url.searchParams.set("apikey", API_KEY);
+  url.searchParams.set("limit", "10");
+  url.searchParams.set("key", API_KEY);
 
-  const response = await fetch(url.toString());
-  if (!response.ok) throw new Error("جست‌وجوی یوتیوب ناموفق بود.");
+  const response = await fetch(url.toString(), { headers: { "x-api-key": API_KEY } });
+  if (!response.ok) throw new Error(`جست‌وجوی یوتیوب ناموفق بود (HTTP ${response.status})`);
 
-  const data = await response.json();
+  const text = await response.text();
+  let data;
+  try { data = JSON.parse(text); } catch { throw new Error("پاسخ جست‌وجوی یوتیوب معتبر نیست."); }
+  if (!response.ok) throw new Error(data?.error || `Search HTTP ${response.status}`);
+  if (data?.success === false) throw new Error(data?.message || "جست‌وجوی آهنگ ناموفق بود.");
 
   const results =
-    data?.results ||
-    data?.videos ||
     data?.data?.results ||
+    data?.videos ||
+    data?.data?.data?.results ||
     data?.data?.videos ||
+    (Array.isArray(data?.data) ? data.data : null) ||
     [];
 
   if (!Array.isArray(results) || !results.length) {
