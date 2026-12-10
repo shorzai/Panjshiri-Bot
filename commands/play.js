@@ -143,6 +143,7 @@ export default async function play(sock, from, body, m, args) {
       "--no-playlist",
       "--no-warnings",
       "--js-runtimes", "node",
+      "--remote-components", "ejs:github",
       "--cookies", cookiesFile,
       "--ffmpeg-location", ffmpegPath,
       "-f", "bestaudio/best",
