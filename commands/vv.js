@@ -1,52 +1,69 @@
-export default async function vv(
-sock,
-from,
-body,
-m
-){
+export default async function vv(sock, from, body, m) {
+  const react = async (text) => {
+    try {
+      await sock.sendMessage(from, {
+        react: { text, key: m.key }
+      });
+    } catch {}
+  };
 
-try{
+  try {
+    const quoted = m.message?.extendedTextMessage?.contextInfo?.quotedMessage;
 
-const msg =
-m.message?.extendedTextMessage?.contextInfo
-?.quotedMessage;
+    if (!quoted) {
+      return sock.sendMessage(from, {
+        text: "📌 روی عکس یا ویدیوی معمولی Reply کن و !vv بفرست."
+      });
+    }
 
-if(!msg){
+    const msg = quoted.ephemeralMessage?.message || quoted;
+    const image = msg.imageMessage;
+    const video = msg.videoMessage;
 
-return sock.sendMessage(from,{
-text:"📌 روی ویو وانس reply کن"
-});
+    if (msg.viewOnceMessage || msg.viewOnceMessageV2 ||
+        msg.viewOnceMessageV2Extension) {
+      return sock.sendMessage(from, {
+        text: "🔒 این رسانه View Once است. برای ذخیره‌سازی، اجازه فرستنده لازم است."
+      });
+    }
 
-}
+    if (!image && !video) {
+      return sock.sendMessage(from, {
+        text: "❌ پیام باید عکس یا ویدیو باشد."
+      });
+    }
 
-const v =
-msg.viewOnceMessageV2 ||
-msg.viewOnceMessage;
+    await react("⏳");
 
-if(!v){
+    const { downloadContentFromMessage } = await import("@whiskeysockets/baileys");
+    const media = image || video;
+    const type = image ? "image" : "video";
+    const stream = await downloadContentFromMessage(media, type);
 
-return sock.sendMessage(from,{
-text:"❌ view once نیست"
-});
+    const chunks = [];
+    for await (const chunk of stream) chunks.push(chunk);
 
-}
+    const buffer = Buffer.concat(chunks);
+    if (!buffer.length) throw new Error("رسانه خالی است");
 
-const media =
-v.message.imageMessage ||
-v.message.videoMessage;
+    await sock.sendMessage(from, image
+      ? {
+          image: buffer,
+          caption: image.caption || "📷 تصویر بازیابی‌شده"
+        }
+      : {
+          video: buffer,
+          caption: video.caption || "🎬 ویدیوی بازیابی‌شده"
+        }
+    , { quoted: m });
 
-await sock.sendMessage(from,{
-forward:{
-key:m.message.extendedTextMessage.contextInfo
-.participant,
-message:v.message
-}
-});
+    await react("✅");
 
-}catch(e){
-
-console.log(e);
-
-}
-
+  } catch (e) {
+    console.error("VV ERROR:", e);
+    await react("❌");
+    await sock.sendMessage(from, {
+      text: "❌ دریافت رسانه ناموفق شد: " + (e.message || "خطای ناشناخته")
+    });
+  }
 }
