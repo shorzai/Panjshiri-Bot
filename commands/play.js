@@ -148,6 +148,11 @@ export default async function play(sock, from, body, m, args) {
     const output = await run(binary, [
       "--no-playlist",
       "--verbose",
+    "--sleep-requests", "1",
+    "--sleep-interval", "5",
+    "--max-sleep-interval", "10",
+    "--retry-sleep", "linear=2::2",
+    "--retries", "2",
       "--js-runtimes", "node",
       "--remote-components", "ejs:github",
       "--cookies", cookiesFile,
