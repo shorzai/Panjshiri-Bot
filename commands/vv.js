@@ -2,12 +2,12 @@ import { downloadMediaMessage } from '@whiskeysockets/baileys';
 
 export default async function vv(sock, from, body, m) {
     try {
-        await sock.sendMessage(from, { text: "⏳ Processing..." }, { quoted: m });
-        console.log("=== VV COMMAND TRIGGERED ===");
+        // ارسال پیام تست برای اطمینان از اجرای دستور
+        await sock.sendMessage(from, { text: "🔍 Checking message..." }, { quoted: m });
 
-        // پیدا کردن کانتکست ریپلای در تمام بخش‌های پیام
+        // 1. پیدا کردن کانتکست ریپلای در هر جای پیام
         let contextInfo = null;
-        if (m && m.message) {
+        if (m.message) {
             for (const key of Object.keys(m.message)) {
                 if (m.message[key]?.contextInfo) {
                     contextInfo = m.message[key].contextInfo;
@@ -17,31 +17,41 @@ export default async function vv(sock, from, body, m) {
         }
 
         if (!contextInfo || !contextInfo.quotedMessage) {
-            return sock.sendMessage(from, { text: "❌ لطفاً روی عکس ویو وانس ریپلای (Reply) کنید!" }, { quoted: m });
+            return sock.sendMessage(from, { text: "❌ لطفاً انگشت خود را روی عکس نگه دارید و گزینه Reply (پاسخ) را بزنید." }, { quoted: m });
         }
 
         const quotedMsg = contextInfo.quotedMessage;
-        console.log("Quoted Msg Found:", JSON.stringify(quotedMsg, null, 2));
+        let mediaType = null;
+        let mediaMsg = null;
 
-        let viewOnceContent = quotedMsg.viewOnceMessageV2?.message || 
-                              quotedMsg.viewOnceMessage?.message || 
-                              quotedMsg.viewOnceMessageV2Extension?.message;
-
-        if (!viewOnceContent) {
-            if (quotedMsg.imageMessage || quotedMsg.videoMessage) {
-                viewOnceContent = quotedMsg;
-            } else {
-                return sock.sendMessage(from, { text: "❌ این پیام ویو وانس نیست." }, { quoted: m });
-            }
+        // 2. جستجوی دقیق برای پیدا کردن عکس یا ویدیو در تمام ساختارهای ممکن
+        if (quotedMsg.imageMessage) {
+            mediaType = 'imageMessage';
+            mediaMsg = quotedMsg.imageMessage;
+        } else if (quotedMsg.videoMessage) {
+            mediaType = 'videoMessage';
+            mediaMsg = quotedMsg.videoMessage;
+        } else if (quotedMsg.viewOnceMessageV2?.message?.imageMessage) {
+            mediaType = 'imageMessage';
+            mediaMsg = quotedMsg.viewOnceMessageV2.message.imageMessage;
+        } else if (quotedMsg.viewOnceMessageV2?.message?.videoMessage) {
+            mediaType = 'videoMessage';
+            mediaMsg = quotedMsg.viewOnceMessageV2.message.videoMessage;
+        } else if (quotedMsg.viewOnceMessage?.message?.imageMessage) {
+            mediaType = 'imageMessage';
+            mediaMsg = quotedMsg.viewOnceMessage.message.imageMessage;
+        } else if (quotedMsg.viewOnceMessage?.message?.videoMessage) {
+            mediaType = 'videoMessage';
+            mediaMsg = quotedMsg.viewOnceMessage.message.videoMessage;
         }
 
-        const type = Object.keys(viewOnceContent)[0];
-        if (type !== 'imageMessage' && type !== 'videoMessage') {
-            return sock.sendMessage(from, { text: "❌ فقط عکس و ویدیو پشتیبانی می‌شود." }, { quoted: m });
+        if (!mediaType) {
+            // اگر هیچ‌کدام پیدا نشد، ساختار را در لاگ سرور چاپ می‌کنیم
+            console.log("UNKNOWN STRUCTURE:", JSON.stringify(quotedMsg, null, 2));
+            return sock.sendMessage(from, { text: "❌ ساختار این پیام ناشناخته است (عکس یا ویدیو نیست)." }, { quoted: m });
         }
 
-        const mediaMsg = viewOnceContent[type];
-
+        // 3. دانلود و ارسال مجدد به عنوان پیام معمولی
         const fakeMsg = {
             key: {
                 remoteJid: from,
@@ -49,23 +59,18 @@ export default async function vv(sock, from, body, m) {
                 id: contextInfo.stanzaId,
                 participant: contextInfo.participant || from
             },
-            message: viewOnceContent
+            message: { [mediaType]: mediaMsg }
         };
 
-        console.log("Attempting to download...");
-        
-        // خاموش کردن لاگ‌های اضافی رمزنگاری
-        const buffer = await downloadMediaMessage(fakeMsg, 'buffer', {}, { logger: { level: 'silent' } });
-        
-        console.log("Download successful! Sending media...");
+        const buffer = await downloadMediaMessage(fakeMsg, 'buffer', {}, { logger: console });
 
         await sock.sendMessage(from, {
-            [type]: buffer,
+            [mediaType]: buffer,
             caption: mediaMsg.caption || ''
         }, { quoted: m });
 
     } catch (e) {
-        console.log("VV CRITICAL ERROR:", e);
-        await sock.sendMessage(from, { text: `⚠️ Error: ${e.message}` }, { quoted: m });
+        console.log("VV ERROR:", e);
+        await sock.sendMessage(from, { text: `⚠️ خطای دانلود: ${e.message}` }, { quoted: m });
     }
 }
