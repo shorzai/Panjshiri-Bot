@@ -1,45 +1,64 @@
 import { downloadMediaMessage } from '@whiskeysockets/baileys';
 
-export default async function vv(sock, from, m) {
+export default async function vv(sock, from, body, m) {
     try {
-        const quotedInfo = m.message?.extendedTextMessage?.contextInfo;
-        const quotedMsg = quotedInfo?.quotedMessage;
-
-        if (!quotedMsg) {
-            return sock.sendMessage(from, { text: "\n🔌 رٚ� بر یک پیام موانس ڨن." });
+        let contextInfo = null;
+        const msgKeys = Object.keys(m.message || {});
+        for (const key of msgKeys) {
+            if (m.message[key]?.contextInfo) {
+                contextInfo = m.message[key].contextInfo;
+                break;
+            }
         }
 
-        // بررسی استراتژرات ملایات نیامه بازی ماندی از پوشه یا وانص باشد
+        const quotedMsg = contextInfo?.quotedMessage;
+
+        if (!quotedMsg) {
+            return sock.sendMessage(from, { text: "Please reply to a View Once message." });
+        }
+
         let type = Object.keys(quotedMsg)[0];
         let mediaMsg = quotedMsg[type];
 
-        // اگر یک پوشه موجود بود اگرانی باند
-        if (type === 'viewOnceMessageV2' || type === 'viewOnceMessageV2Extension' || type === 'viewOnceMessage') {
-            const inner = quotedMsg[type].message;
-            type = Object.keys(inner)[0];
-            mediaMsg = inner[type];
+        if (type === 'viewOnceMessageV2' || type === 'viewOnceMessage' || type === 'viewOnceMessageV2Extension') {
+            const innerMsg = quotedMsg[type].message;
+            if (!innerMsg) {
+                 return sock.sendMessage(from, { text: "Media is missing. Maybe it was already viewed." });
+            }
+            type = Object.keys(innerMsg)[0];
+            mediaMsg = innerMsg[type];
         }
 
         if (type !== 'imageMessage' && type !== 'videoMessage') {
-            return sock.sendMessage(from, { text: "\n❌ این پوشه عکس یا ویدیو نیست." });
+            return sock.sendMessage(from, { text: "The quoted message is not an image or video." });
         }
 
-        // ساختار فیک برای دانلود کنتشبات یک استراتژرات باشد
         const fakeMsg = {
-            key: { remoteJid: from, id: quotedInfo.stanzaId, participant: quotedInfo.participant },
+            key: {
+                remoteJid: from,
+                id: contextInfo.stanzaId,
+                participant: contextInfo.participant || from
+            },
             message: { [type]: mediaMsg }
         };
 
-        const buffer = await downloadMediaMessage(fakeMsg, 'buffer', {}, { logger: console, reuploadRequest: sock.updateMediaMessage });
+        const buffer = await downloadMediaMessage(
+            fakeMsg,
+            'buffer',
+            {},
+            {
+                logger: console,
+                reuploadRequest: sock.updateMediaMessage
+            }
+        );
 
-        // ارسال به صورت یک پیام ��املاً معمولایی بدون فلگ وانص
         await sock.sendMessage(from, {
             [type]: buffer,
             caption: mediaMsg.caption || ''
         }, { quoted: m });
 
     } catch (e) {
-        console.log(e);
-        await sock.sendMessage(from, { text: "⚠️ خطا در تبدیل پیام." });
+        console.log("ViewOnce Error:", e);
+        await sock.sendMessage(from, { text: "Failed to save View Once media. It might be expired." });
     }
 }
