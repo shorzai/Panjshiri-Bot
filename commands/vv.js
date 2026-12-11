@@ -1,29 +1,44 @@
 import { downloadMediaMessage } from '@whiskeysockets/baileys';
 
-export default async function vv(sock, from, m) {
+export default async function vv(sock, from, body, m) {
     try {
-        const quotedInfo = m.message?.extendedTextMessage?.contextInfo;
-        const quotedMsg = quotedInfo?.quotedMessage;
+        // ارسال پیام تست برای اینکه ببینیم دستور اصلا اجرا می‌شود یا نه
+        await sock.sendMessage(from, { text: "⏳ Processing..." }, { quoted: m });
+        console.log("=== VV COMMAND TRIGGERED ===");
 
-        if (!quotedMsg) {
-            return sock.sendMessage(from, { text: "❌ Please reply to a View Once message." }, { quoted: m });
+        // پیدا کردن کانتکست ریپلای
+        const quotedInfo = m.message?.extendedTextMessage?.contextInfo || 
+                           m.message?.imageMessage?.contextInfo || 
+                           m.message?.videoMessage?.contextInfo;
+
+        if (!quotedInfo || !quotedInfo.quotedMessage) {
+            return sock.sendMessage(from, { text: "❌ لطفاً روی عکس ویو وانس ریپلای (Reply) کنید!" }, { quoted: m });
         }
 
-        let mediaMsg = quotedMsg.viewOnceMessageV2?.message || quotedMsg.viewOnceMessage?.message || quotedMsg.viewOnceMessageV2Extension?.message;
+        const quotedMsg = quotedInfo.quotedMessage;
+        console.log("Quoted Msg Structure:", JSON.stringify(quotedMsg, null, 2));
 
-        if (!mediaMsg) {
+        let viewOnceContent = quotedMsg.viewOnceMessageV2?.message || 
+                              quotedMsg.viewOnceMessage?.message || 
+                              quotedMsg.viewOnceMessageV2Extension?.message;
+
+        if (!viewOnceContent) {
             if (quotedMsg.imageMessage || quotedMsg.videoMessage) {
-                mediaMsg = quotedMsg;
+                viewOnceContent = quotedMsg;
             } else {
-                return sock.sendMessage(from, { text: "❌ The quoted message is not a View Once." }, { quoted: m });
+                return sock.sendMessage(from, { text: "❌ این پیام ویو وانس نیست." }, { quoted: m });
             }
         }
 
-        const type = Object.keys(mediaMsg)[0];
+        const type = Object.keys(viewOnceContent)[0];
         if (type !== 'imageMessage' && type !== 'videoMessage') {
-            return sock.sendMessage(from, { text: "❌ Only images and videos are supported." }, { quoted: m });
+            return sock.sendMessage(from, { text: "❌ فقط عکس و ویدیو پشتیبانی می‌شود." }, { quoted: m });
         }
 
+        const mediaMsg = viewOnceContent[type];
+        console.log("Media Type Found:", type);
+
+        // آماده‌سازی برای دانلود
         const fakeMsg = {
             key: {
                 remoteJid: from,
@@ -31,22 +46,20 @@ export default async function vv(sock, from, m) {
                 id: quotedInfo.stanzaId,
                 participant: quotedInfo.participant || from
             },
-            message: mediaMsg
+            message: viewOnceContent
         };
 
+        console.log("Attempting to download...");
         const buffer = await downloadMediaMessage(fakeMsg, 'buffer', {}, { logger: console });
+        console.log("Download successful! Sending media...");
 
         await sock.sendMessage(from, {
             [type]: buffer,
-            caption: mediaMsg[type]?.caption || ''
+            caption: mediaMsg.caption || ''
         }, { quoted: m });
 
     } catch (e) {
-        console.log(e);
-        let errorMsg = e.message;
-        if (errorMsg.includes('empty media key')) {
-            errorMsg = "Media key is empty. Did you open the image before using the command?";
-        }
-        await sock.sendMessage(from, { text: `⚠️ Error: ${errorMsg}` }, { quoted: m });
+        console.log("VV CRITICAL ERROR:", e);
+        await sock.sendMessage(from, { text: `⚠️ Error: ${e.message}` }, { quoted: m });
     }
 }
