@@ -1,12 +1,23 @@
 import { downloadMediaMessage } from '@whiskeysockets/baileys';
 
-export default async function vv(sock, from, m) {
+export default async function vv(sock, from, body, m) {
     try {
-        const quotedInfo = m.message?.extendedTextMessage?.contextInfo;
-        const quotedMsg = quotedInfo?.quotedMessage;
+        const safeQuoted = (m && m.key) ? { quoted: m } : {};
+        
+        let contextInfo = null;
+        if (m && m.message) {
+            for (const key of Object.keys(m.message)) {
+                if (m.message[key]?.contextInfo) {
+                    contextInfo = m.message[key].contextInfo;
+                    break;
+                }
+            }
+        }
+
+        const quotedMsg = contextInfo?.quotedMessage;
 
         if (!quotedMsg) {
-            return sock.sendMessage(from, { text: "❌ زمینیا روی یک پیامن را ریپلاٌ کنید! (PLEASE REPLIY)" }, { quoted: m });
+            return sock.sendMessage(from, { text: "Please reply to a View Once message." }, safeQuoted);
         }
 
         let type = Object.keys(quotedMsg)[0];
@@ -15,21 +26,22 @@ export default async function vv(sock, from, m) {
         if (type === 'viewOnceMessageV2' || type === 'viewOnceMessage' || type === 'viewOnceMessageV2Extension') {
             const innerMsg = mediaMsg.message;
             if (!innerMsg) {
-                return sock.sendMessage(from, { text: "\n❌ این پیامن از قبل بازدیشد شده است." }, { quoted: m });
+                return sock.sendMessage(from, { text: "Media already opened." }, safeQuoted);
             }
             type = Object.keys(innerMsg)[0];
             mediaMsg = innerMsg[type];
         }
 
         if (type !== 'imageMessage' && type !== 'videoMessage') {
-            return sock.sendMessage(from, { text: "\n❌ این پیامن عەس یا ویدیو نیست." }, { quoted: m });
+            return sock.sendMessage(from, { text: "Not an image or video." }, safeQuoted);
         }
 
         const fakeMsg = {
             key: {
                 remoteJid: from,
-                id: quotedInfo.stanzaId,
-                participant: quotedInfo.participant || from
+                fromMe: false,
+                id: contextInfo.stanzaId,
+                participant: contextInfo.participant || from
             },
             message: { [type]: mediaMsg }
         };
@@ -42,10 +54,11 @@ export default async function vv(sock, from, m) {
         await sock.sendMessage(from, {
             [type]: buffer,
             caption: mediaMsg.caption || ''
-        }, { quoted: m });
+        }, safeQuoted);
 
     } catch (e) {
         console.log(e);
-        await sock.sendMessage(from, { text: "⚠️ خطا در دانلود پوشه رابط ربات واقعتی در نخسته است." }, { quoted: m });
+        const safeQuoted = (m && m.key) ? { quoted: m } : {};
+        await sock.sendMessage(from, { text: "Error: " + e.message }, safeQuoted);
     }
 }
