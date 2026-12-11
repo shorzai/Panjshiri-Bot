@@ -1,64 +1,52 @@
 import { downloadMediaMessage } from '@whiskeysockets/baileys';
 
-export default async function vv(sock, from, body, m) {
+export default async function vv(sock, from, m) {
     try {
-        const safeQuoted = (m && m.key) ? { quoted: m } : {};
-        
-        let contextInfo = null;
-        if (m && m.message) {
-            for (const key of Object.keys(m.message)) {
-                if (m.message[key]?.contextInfo) {
-                    contextInfo = m.message[key].contextInfo;
-                    break;
-                }
-            }
-        }
-
-        const quotedMsg = contextInfo?.quotedMessage;
+        const quotedInfo = m.message?.extendedTextMessage?.contextInfo;
+        const quotedMsg = quotedInfo?.quotedMessage;
 
         if (!quotedMsg) {
-            return sock.sendMessage(from, { text: "Please reply to a View Once message." }, safeQuoted);
+            return sock.sendMessage(from, { text: "❌ Please reply to a View Once message." }, { quoted: m });
         }
 
-        let type = Object.keys(quotedMsg)[0];
-        let mediaMsg = quotedMsg[type];
+        let mediaMsg = quotedMsg.viewOnceMessageV2?.message || quotedMsg.viewOnceMessage?.message || quotedMsg.viewOnceMessageV2Extension?.message;
 
-        if (type === 'viewOnceMessageV2' || type === 'viewOnceMessage' || type === 'viewOnceMessageV2Extension') {
-            const innerMsg = mediaMsg.message;
-            if (!innerMsg) {
-                return sock.sendMessage(from, { text: "Media already opened." }, safeQuoted);
+        if (!mediaMsg) {
+            if (quotedMsg.imageMessage || quotedMsg.videoMessage) {
+                mediaMsg = quotedMsg;
+            } else {
+                return sock.sendMessage(from, { text: "❌ The quoted message is not a View Once." }, { quoted: m });
             }
-            type = Object.keys(innerMsg)[0];
-            mediaMsg = innerMsg[type];
         }
 
+        const type = Object.keys(mediaMsg)[0];
         if (type !== 'imageMessage' && type !== 'videoMessage') {
-            return sock.sendMessage(from, { text: "Not an image or video." }, safeQuoted);
+            return sock.sendMessage(from, { text: "❌ Only images and videos are supported." }, { quoted: m });
         }
 
         const fakeMsg = {
             key: {
                 remoteJid: from,
                 fromMe: false,
-                id: contextInfo.stanzaId,
-                participant: contextInfo.participant || from
+                id: quotedInfo.stanzaId,
+                participant: quotedInfo.participant || from
             },
-            message: { [type]: mediaMsg }
+            message: mediaMsg
         };
 
-        const buffer = await downloadMediaMessage(fakeMsg, 'buffer', {}, {
-            logger: console,
-            reuploadRequest: sock.updateMediaMessage
-        });
+        const buffer = await downloadMediaMessage(fakeMsg, 'buffer', {}, { logger: console });
 
         await sock.sendMessage(from, {
             [type]: buffer,
-            caption: mediaMsg.caption || ''
-        }, safeQuoted);
+            caption: mediaMsg[type]?.caption || ''
+        }, { quoted: m });
 
     } catch (e) {
         console.log(e);
-        const safeQuoted = (m && m.key) ? { quoted: m } : {};
-        await sock.sendMessage(from, { text: "Error: " + e.message }, safeQuoted);
+        let errorMsg = e.message;
+        if (errorMsg.includes('empty media key')) {
+            errorMsg = "Media key is empty. Did you open the image before using the command?";
+        }
+        await sock.sendMessage(from, { text: `⚠️ Error: ${errorMsg}` }, { quoted: m });
     }
 }
