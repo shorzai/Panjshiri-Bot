@@ -2,21 +2,26 @@ import { downloadMediaMessage } from '@whiskeysockets/baileys';
 
 export default async function vv(sock, from, body, m) {
     try {
-        // ارسال پیام تست برای اینکه ببینیم دستور اصلا اجرا می‌شود یا نه
         await sock.sendMessage(from, { text: "⏳ Processing..." }, { quoted: m });
         console.log("=== VV COMMAND TRIGGERED ===");
 
-        // پیدا کردن کانتکست ریپلای
-        const quotedInfo = m.message?.extendedTextMessage?.contextInfo || 
-                           m.message?.imageMessage?.contextInfo || 
-                           m.message?.videoMessage?.contextInfo;
+        // پیدا کردن کانتکست ریپلای در تمام بخش‌های پیام
+        let contextInfo = null;
+        if (m && m.message) {
+            for (const key of Object.keys(m.message)) {
+                if (m.message[key]?.contextInfo) {
+                    contextInfo = m.message[key].contextInfo;
+                    break;
+                }
+            }
+        }
 
-        if (!quotedInfo || !quotedInfo.quotedMessage) {
+        if (!contextInfo || !contextInfo.quotedMessage) {
             return sock.sendMessage(from, { text: "❌ لطفاً روی عکس ویو وانس ریپلای (Reply) کنید!" }, { quoted: m });
         }
 
-        const quotedMsg = quotedInfo.quotedMessage;
-        console.log("Quoted Msg Structure:", JSON.stringify(quotedMsg, null, 2));
+        const quotedMsg = contextInfo.quotedMessage;
+        console.log("Quoted Msg Found:", JSON.stringify(quotedMsg, null, 2));
 
         let viewOnceContent = quotedMsg.viewOnceMessageV2?.message || 
                               quotedMsg.viewOnceMessage?.message || 
@@ -36,21 +41,22 @@ export default async function vv(sock, from, body, m) {
         }
 
         const mediaMsg = viewOnceContent[type];
-        console.log("Media Type Found:", type);
 
-        // آماده‌سازی برای دانلود
         const fakeMsg = {
             key: {
                 remoteJid: from,
                 fromMe: false,
-                id: quotedInfo.stanzaId,
-                participant: quotedInfo.participant || from
+                id: contextInfo.stanzaId,
+                participant: contextInfo.participant || from
             },
             message: viewOnceContent
         };
 
         console.log("Attempting to download...");
-        const buffer = await downloadMediaMessage(fakeMsg, 'buffer', {}, { logger: console });
+        
+        // خاموش کردن لاگ‌های اضافی رمزنگاری
+        const buffer = await downloadMediaMessage(fakeMsg, 'buffer', {}, { logger: { level: 'silent' } });
+        
         console.log("Download successful! Sending media...");
 
         await sock.sendMessage(from, {
