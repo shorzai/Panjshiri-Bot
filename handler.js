@@ -61,7 +61,7 @@ export default async function handler(sock, from, body, m) {
 
         // بررسی دستورات (این بخش باید برای پیام‌های خودت هم کار کنه)
         let commandText = body.trim();
-        if (/^!play/i.test(commandText)) {
+        if (/^!play(\s|$)/i.test(commandText)) {
             const query = commandText.slice(5).trim();
             commandText = query ? `!play ${query}` : "!play";
         }
