@@ -99,9 +99,19 @@ async function play2(sock, from, body, m, args = []) {
     }, { quoted: m });
 
   } catch (error) {
-    console.error("PLAY2 ERROR:", error.response?.data || error.message);
+    let responseData = error.response?.data;
 
-    let message = error.response?.data?.error || error.message;
+    if (Buffer.isBuffer(responseData)) {
+      try {
+        responseData = JSON.parse(responseData.toString("utf8"));
+      } catch {
+        responseData = responseData.toString("utf8");
+      }
+    }
+
+    console.error("PLAY2 ERROR:", responseData || error.message);
+
+    let message = responseData?.error || error.message;
 
     if (error.response?.status === 401) {
       message = "کلید اتصال دانلودر معتبر نیست.";
