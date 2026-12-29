@@ -63,6 +63,7 @@ let handlerStatus = "starting";
 let initializationError = null;
 
 const activeSockets = new Map();
+globalThis.activeSockets = activeSockets;
 const startingSockets = new Map();
 const reconnectTimers = new Map();
 const reconnectAttempts = new Map();
