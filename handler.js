@@ -7,6 +7,8 @@ import { checkAntiReply } from "./commands/antireply.js";
 import { checkWatch } from "./commands/watch.js";
 import { handleRPGInput } from "./lib/rpg_engine.js";
 import { trackSocial } from "./commands/social.js";
+import { handlePgr2 } from "./commands/pgr2.js";
+import { handleVoice2, hasVoice2Audio } from "./commands/voice2.js";
 
 const commands = new Map();
 const showderFile = "./data/showder.json";
@@ -73,8 +75,8 @@ export default async function handler(sock, from, body, m) {
     }
 
     try {
-        if (!body) return;
-        body = body.trim();
+        if (!body && !hasVoice2Audio(m)) return;
+        body = (body || "").trim();
 
         // 🚨 اگر پیام از خودت بود و با ! شروع نشده بود، نادیده بگیر (برای جلوگیری از حلقه)
         if (m.key.fromMe && !body.startsWith("!")) {
@@ -124,8 +126,18 @@ export default async function handler(sock, from, body, m) {
             if (isRPG) return;
         } catch (e) {}
 
+        // VOICE2 AUTO-REPLY
+        try {
+            if (await handleVoice2(sock, from, body, m)) return;
+        } catch (e) { console.log("VOICE2 HANDLER ERROR:", e); }
+
+        // PGR2 AUTO-REPLY
+        try {
+            if (body && await handlePgr2(sock, from, body, m)) return;
+        } catch (e) { console.log("PGR2 HANDLER ERROR:", e); }
+
         // شوادر و هوش مصنوعی
-        if (!body.startsWith("!")) {
+        if (body && !body.startsWith("!")) {
             const memory = loadShowder();
             const type = from.includes("@g.us") ? "group" : "private";
             if (!memory[type]) memory[type] = {};
