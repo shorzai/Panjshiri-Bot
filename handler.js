@@ -48,6 +48,30 @@ for (const file of files) {
 }
 
 export default async function handler(sock, from, body, m) {
+    // MENU2_INTERACTIVE_RESPONSE
+    let interactive = m?.message;
+
+    while (interactive) {
+        const selected =
+            interactive.listResponseMessage?.singleSelectReply?.selectedRowId ||
+            interactive.buttonsResponseMessage?.selectedButtonId ||
+            interactive.templateButtonReplyMessage?.selectedId;
+
+        if (selected) {
+            body = selected;
+            break;
+        }
+
+        const wrapped =
+            interactive.ephemeralMessage?.message ||
+            interactive.viewOnceMessage?.message ||
+            interactive.viewOnceMessageV2?.message ||
+            interactive.documentWithCaptionMessage?.message;
+
+        if (!wrapped) break;
+        interactive = wrapped;
+    }
+
     try {
         if (!body) return;
         body = body.trim();
